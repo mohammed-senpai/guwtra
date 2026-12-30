@@ -23,9 +23,11 @@ const sfx = { card: () => beep([330, 440], .06), pay: () => beep([880, 1175], .0
 function toast(t) { toastEl.textContent = t; toastEl.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(() => toastEl.className = '', 2600); }
 
 // ===== مدينة على الطاولة =====
+const alf = n => n + (n >= 3 && n <= 10 ? ' آلاف' : ' ألف');
+const pts = n => n === 1 ? 'نقطة' : n === 2 ? 'نقطتين' : n + ' نقاط';
 function cityTile(P, k, a = '') {
   const n = E.inCity(P, k).length, C = CITIES[k], full = n >= C.size, tag = a ? 'button' : 'div';
-  return `<${tag} class="city ${full ? 'full' : ''}" style="--c:${CC[k]}" ${a}><div class="cn">${C.n}</div><div class="pic">${cityArt(k)}${P.up[k] || E.guarded(P, k) ? `<em>${[P.up[k] && 'مضيف', E.guarded(P, k) && 'محمية'].filter(Boolean).join('، ')}</em>` : ''}</div><div class="pips">${Array.from({ length: Math.max(C.size, n) }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div><div class="fee">${full ? `${C.hay + (P.up[k] ? 1 : 0)} نقاط` : `إيجار ${E.feeOf(P, k)}`}</div></${tag}>`;
+  return `<${tag} class="city ${full ? 'full' : ''}" style="--c:${CC[k]}" ${a}><div class="cn">${C.n}</div><div class="pic">${cityArt(k)}${P.up[k] || E.guarded(P, k) ? `<em>${[P.up[k] && 'مضيف', E.guarded(P, k) && 'محمية'].filter(Boolean).join('، ')}</em>` : ''}</div><div class="pips">${Array.from({ length: Math.max(C.size, n) }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div><div class="fee">إيجار ${alf(E.feeOf(P, k))}</div><div class="pts">${full ? `+${pts(C.hay + (P.up[k] ? 1 : 0))}` : `باقي ${C.size - n === 1 ? 'أرض' : C.size - n === 2 ? 'أرضين' : C.size - n + ' أراضي'} وتاخذ ${pts(C.hay)}`}</div></${tag}>`;
 }
 const dots = P => Object.keys(CITIES).map(k => { const n = E.inCity(P, k).length; return n ? `<i class="${E.isFull(P, k) ? 'full' : ''}" style="--c:${CC[k]}">${n}/${CITIES[k].size}</i>` : ''; }).join('');
 
@@ -197,7 +199,7 @@ const sheets = {
   },
   rules() {
     const list = t => `<div class="cat">${Object.entries(ACTIONS).filter(([, a]) => a.tier === t).map(([k]) => card(CARDS.find(c => c.k === k).id, { w: 140 })).join('')}</div>`;
-    return wrap(`<div class="rules">${RULES}<h3>كل المدن</h3><div class="ct">${Object.entries(CITIES).map(([k, c]) => `<span style="--c:${CC[k]}"><b>${c.n}</b>تحتاج ${c.size}، تنطيك ${c.hay} نقاط</span>`).join('')}</div>
+    return wrap(`<div class="rules">${RULES}<h3>كل المدن</h3><div class="ct">${Object.entries(CITIES).map(([k, c]) => `<span style="--c:${CC[k]}"><b>${c.n}</b>تحتاج ${c.size === 2 ? 'أرضين' : c.size + ' أراضي'}، تنطيك ${pts(c.hay)}</span>`).join('')}</div>
     <h3>أوراق خفيفة (حركة وحدة)</h3>${list('light')}<h3>أوراق قوية (حركتين)</h3>${list('heavy')}<h3>أوراق خارقة (3 حركات)</h3>${list('fire')}<h3>أوراق الدفاع (اخفيها قبل)</h3>${list('trap')}</div>`, { title: 'شلون تنلعب؟', cls: 'tall' });
   },
 };
