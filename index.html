@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>گوترة، لعبة الصفقات العراقية</title>
+<meta name="description" content="لعبة ورق عراقية أونلاين: اجمع المدن، خش الكمين تحت العباية، واقفل السوق.">
+<meta name="theme-color" content="#e8f1ef">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lalezar&family=Vazirmatn:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app"><p style="text-align:center;padding:40vh 20px 0">دقيقة وتفتح اللعبة...</p></main>
+<div id="sheet" hidden></div>
+<div id="stage" aria-live="polite"></div>
+<div id="toast" role="status"></div>
+<script type="module">
+// نت ضعيف: إذا ما وصل ملف، نعيد التحميل مرتين وبعدها نطلع زر
+import('./js/main.js').then(() => sessionStorage.removeItem('gwtTry')).catch(e => {
+  console.error(e); const n = +(sessionStorage.getItem('gwtTry') || 0);
+  if (n < 2) { sessionStorage.setItem('gwtTry', n + 1); setTimeout(() => location.reload(), 1200); }
+  else { sessionStorage.removeItem('gwtTry'); document.querySelector('#app').innerHTML = '<div class="wait" style="padding-top:35vh"><p>النت ضعيف وما كمل التحميل.</p><button class="btn main" onclick="location.reload()">جرب مرة ثانية</button></div>'; }
+});
+</script>
+</body>
+</html>
