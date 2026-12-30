@@ -1,6 +1,6 @@
 // شبكة «گوترة»: عميل MQTT صغير فوق WebSocket على كذا وسيط عام بنفس الوقت، وكل الرسائل مشفرة بمفتاح من كود الغرفة.
 // واحد من الموبايلات يدير اللعبة، وإذا طلع يستلم غيره من آخر حالة محفوظة.
-import { newGame, act, bot, actors } from './engine.js';
+import { newGame, act, bot, actors, CARDS } from './engine.js';
 
 const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -12,13 +12,13 @@ class Mqtt {
     if (this.dead) return;
     let ws; try { ws = new WebSocket(this.url, 'mqtt'); } catch { return; }
     this.ws = ws; ws.binaryType = 'arraybuffer'; this.buf = new Uint8Array(0);
-    const kill = setTimeout(() => { if (!this.up) ws.close(); }, 9000);
+    const kill = setTimeout(() => { if (!this.up) this.reset(); }, 30000);
     ws.onopen = () => { const id = this.str('gwt' + rid(12)); this.pkt(0x10, [...this.str('MQTT'), 4, 2, 0, 40, ...id]); };
-    ws.onmessage = e => { const n = new Uint8Array(e.data), b = new Uint8Array(this.buf.length + n.length); b.set(this.buf); b.set(n, this.buf.length); this.buf = b; this.parse(); };
+    ws.onmessage = e => { this.last = Date.now(); const n = new Uint8Array(e.data), b = new Uint8Array(this.buf.length + n.length); b.set(this.buf); b.set(n, this.buf.length); this.buf = b; this.parse(); };
     ws.onclose = () => {
       if (this.ws !== ws) return;
       clearTimeout(kill); clearInterval(this.ping); const was = this.up; this.up = false; if (was) this.onUp();
-      if (!this.dead) { this.timer = setTimeout(() => this.open(), this.wait); this.wait = Math.min(this.wait * 1.7, 15000); }
+      if (!this.dead) { this.timer = setTimeout(() => this.open(), this.wait); this.wait = Math.min(this.wait * 1.6, 6000); }
     };
   }
   str(s) { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; }
@@ -36,17 +36,28 @@ class Mqtt {
       if (type === 2) {
         if (p[1] !== 0) return this.ws.close();
         this.up = true; this.wait = 1000; this.pkt(0x82, [0, 1, ...this.topics.flatMap(t => [...this.str(t), 0])]);
-        clearInterval(this.ping); this.ping = setInterval(() => this.pkt(0xC0, []), 25000);
+        clearInterval(this.ping); this.ping = setInterval(() => this.probe(28000), 9000);
       } else if (type === 9) this.onUp();
       else if (type === 3) { const tl = (p[0] << 8) | p[1]; this.onMsg(dec.decode(p.slice(2, 2 + tl)), p.slice(2 + tl + (qos ? 2 : 0))); }
     }
   }
+  // الاتصال ممكن يموت بصمت: إذا ما وصل أي شي نفتحه من جديد
+  reset() { const ws = this.ws, f = ws?.onclose; if (!f) return; ws.onclose = ws.onmessage = ws.onopen = null; try { ws.close(); } catch {} f(); }
+  probe(max) { if (!this.up) return; if (Date.now() - this.last > max) return this.reset(); this.pkt(0xC0, []); }
+  wake() { if (!this.up) return this.kick(); const t = Date.now(); this.pkt(0xC0, []); setTimeout(() => { if (this.up && this.last < t) this.reset(); }, 6000); }
+  // بالنت البطيء ما نكدس حالات قديمة، ندز الأخيرة بس
+  state(topic, data) { this.next = [topic, data]; if (!this.wt) this.flush(); }
+  flush() { this.wt = 0; if (!this.next || !this.up) return; if (this.ws.bufferedAmount > 6000) { this.wt = setTimeout(() => this.flush(), 300); return; } const [t, d] = this.next; this.next = null; this.pub(t, d, true); }
   pub(topic, data, retain) { if (this.up) { const t = this.str(topic), b = new Uint8Array(t.length + data.length); b.set(t); b.set(data, t.length); this.pkt(retain ? 0x31 : 0x30, b); } }
   kick() { if (!this.dead && !this.up && this.ws?.readyState !== 0) { clearTimeout(this.timer); this.wait = 1000; this.open(); } }
-  close() { this.dead = true; clearTimeout(this.timer); clearInterval(this.ping); this.ws?.close(); }
+  close() { this.dead = true; clearTimeout(this.timer); clearTimeout(this.wt); clearInterval(this.ping); this.ws?.close(); }
 }
 
-const HOST_GONE = 10000, AWAY = 22000, REACT_MS = 25000, PICK_MS = 45000;
+// AWAY: نكتب «النت طافي». AUTO: بعدها بس يلعب الآلي مكانه. GRACE: سماح لحركة متأخرة بالطريق.
+const HOST_GONE = 24000, AWAY = 30000, AUTO = 180000, GRACE = 4000, REACT_MS = 35000, PICK_MS = 45000;
+
+// شكد تبقى البطاقة أو الخبر على الشاشة. الآليين ينتظرون نفس الوقت حتى تلحگون تقرون
+export const showMs = l => l.ev || l.claim || l.broke ? 5000 : l.card == null ? 0 : ['prop', 'money'].includes(CARDS[l.card].t) ? 2000 : 3800;
 
 export class Room {
   // cb: { state(R), status(bool), error(text), missing() }
@@ -61,15 +72,24 @@ export class Room {
     this.T = { s: t + 's', m: t + 'm' };
     if (create) this.R = { epoch: 1, ver: 1, host: this.me.id, leader: this.me.tv ? null : this.me.id, phase: 'lobby', opts: { teams: false, events: true, timer: 90 }, list: this.me.tv ? [] : [this.me], off: [], acks: [], left: 0, S: null };
     const urls = local ? [] : BROKERS;
-    this.links = urls.map(u => new Mqtt(u, [this.T.s, this.T.m], (topic, d) => this.recv(d), () => { this.cb.status(this.online()); if (this.online()) { this.isHost() ? this.publish() : (this.beat(), this.send({ t: 'sync' })); } }));
+    this.links = urls.map(u => new Mqtt(u, [this.T.s, this.T.m], (topic, d) => this.recv(d), () => this.linkChange()));
     this.iv = setInterval(() => this.tick(), 500);
     this.bv = setInterval(() => this.beat(), 4000);
-    this.vis = () => { if (!document.hidden) { this.links.forEach(l => l.kick()); this.tick(); this.beat(); if (!this.isHost()) this.send({ t: 'sync' }); } };
+    this.vis = () => { if (!document.hidden) { this.links.forEach(l => l.wake()); this.tick(); this.beat(); if (!this.isHost()) this.send({ t: 'sync' }); } };
     document.addEventListener('visibilitychange', this.vis); addEventListener('online', this.vis);
     this.born = Date.now();
     if (create) this.changed();
   }
   online() { return this.links?.some(l => l.up); }
+  ready() { return !this.links?.length || this.online(); }
+  linkChange() {
+    const on = !!this.online(), back = on && !this.wasOn, now = Date.now(); this.wasOn = on; this.cb.status(on); if (!on) return;
+    this.beat(); this.send({ t: 'sync' });
+    if (!this.isHost()) { if (back) this.hostSeen = Math.max(this.hostSeen, now - HOST_GONE / 2); return; }
+    // رجع نتي: أتأكد أول إذا غيري استلم الإدارة، وما أحسب وقت الانقطاع على اللاعبين
+    if (back && this.R.S) { this.hold = now + 3000; if (this.due) this.due = Math.max(this.due, now + 25000); for (const p of this.R.list) if (this.peers[p.id]) this.peers[p.id] = now; }
+    clearTimeout(this.pt); this.pt = setTimeout(() => { if (!this.stopped && this.isHost()) this.publish(); }, back && this.R.S ? 2500 : 200);
+  }
   isHost() { return this.R?.host === this.me.id; }
   stop() { clearInterval(this.iv); clearInterval(this.bv); document.removeEventListener('visibilitychange', this.vis); removeEventListener('online', this.vis); this.links?.forEach(l => l.close()); this.stopped = true; }
 
@@ -80,7 +100,7 @@ export class Room {
     this.chain = this.chain.then(async () => {
       const iv = crypto.getRandomValues(new Uint8Array(12)), c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, raw));
       const out = new Uint8Array(12 + c.length); out.set(iv); out.set(c, 12);
-      this.links.forEach(l => l.pub(retain ? this.T.s : this.T.m, out, retain));
+      this.links.forEach(l => retain ? l.state(this.T.s, out) : l.pub(this.T.m, out));
     }).catch(() => {});
   }
   async recv(d) {
@@ -89,6 +109,7 @@ export class Room {
     this.seenIds.add(m.id); if (this.seenIds.size > 600) this.seenIds = new Set([...this.seenIds].slice(-300));
     this.peers[m.from] = Date.now();
     if (m.t === 'state') return this.gotState(m.R, m.at);
+    if (m.t === 'bye') { this.peers[m.from] = 0; if (m.from === this.R?.host) this.hostSeen = Date.now() - HOST_GONE; return; }
     if (m.t === 'beat') {
       if (this.R && m.from === this.R.host) this.hostSeen = Date.now();
       if (m.v && this.R && !this.isHost() && (m.v[0] > this.R.epoch || (m.v[0] === this.R.epoch && m.v[1] > this.R.ver))) this.send({ t: 'sync' });
@@ -109,11 +130,14 @@ export class Room {
   }
   publish() { if (this.R) { this.R.left = Math.max(0, (this.due || 0) - Date.now()); this.send({ t: 'state', R: this.R, at: Date.now() }, true); } }
   beat() { if (this.online()) this.send({ t: 'beat', v: this.R && [this.R.epoch, this.R.ver] }); }
-  changed() { this.R.ver++; this.setClock(); this.publish(); this.cb.state(this.R); }
+  changed() {
+    this.R.ver++; this.setClock(); const S = this.R.S, now = Date.now();
+    if (S) { const seq = this.logSeq ?? S.seq; for (const l of S.log) if (l.i > seq) this.busy = Math.min(Math.max(this.busy || 0, now) + showMs(l), now + 11000); this.logSeq = S.seq; } else this.logSeq = 0;
+    this.publish(); this.cb.state(this.R); }
 
   // ---- طلبات اللاعبين ----
   do(a) {
-    if (this.isHost() && Date.now() > this.hold) { const e = this.handle(this.me.id, a); if (e) this.cb.error(e); return; }
+    if (this.isHost() && Date.now() > this.hold && this.ready()) { const e = this.handle(this.me.id, a); if (e) this.cb.error(e); return; }
     const id = rid(8); this.pend.set(id, { a, n: 0, at: Date.now() }); this.send({ t: 'do', a, id });
   }
   handle(from, a, id) {
@@ -160,6 +184,7 @@ export class Room {
   }
 
   // ---- إدارة الوقت والآليين ----
+  bye() { if (this.online()) this.send({ t: 'bye' }); }
   alive(id) { return id === this.me.id || Date.now() - (this.peers[id] || 0) < AWAY; }
   sig() { const S = this.R.S; return S ? [S.turns, S.phase, S.phase === 'react' ? S.seq + '/' + S.react.wait : S.phase === 'play' ? '' : S.seq].join() : ''; }
   setClock() {
@@ -178,24 +203,26 @@ export class Room {
   tick() {
     if (this.stopped) return;
     const now = Date.now(), gap = now - this.lastTick; this.lastTick = now;
-    if (gap > 7000) { this.hold = now + 4000; this.hostSeen = now; if (this.online()) this.send({ t: 'sync' }); }
-    for (const [id, x] of this.pend) if (now - x.at > 2500) { if (++x.n > 8) { this.pend.delete(id); this.cb.error('النت ضعيف، جرب مرة ثانية'); } else if (this.isHost()) { this.pend.delete(id); const e = this.handle(this.me.id, x.a); if (e) this.cb.error(e); } else { x.at = now; this.send({ t: 'do', a: x.a, id, re: rid(4) }); } }
+    if (gap > 7000) { this.links.forEach(l => l.wake()); this.hold = now + 4000; this.hostSeen = now; if (this.online()) this.send({ t: 'sync' }); }
+    for (const [id, x] of this.pend) if (now - x.at > 2500) { if (!this.ready()) { x.at = now; continue; } if (++x.n > 16) { this.pend.delete(id); this.cb.error('النت ضعيف، جرب مرة ثانية'); } else if (this.isHost()) { if (now < this.hold) { x.at = now; continue; } this.pend.delete(id); const e = this.handle(this.me.id, x.a); if (e) this.cb.error(e); } else { x.at = now; this.send({ t: 'do', a: x.a, id, re: rid(4) }); } }
     if (!this.R) { if (now - this.born > 14000 && !this.warned) { this.warned = true; this.cb.missing(this.online()); } return; }
-    if (now < this.hold) return;
+    if (now < this.hold || !this.ready()) return;
     if (!this.isHost()) {
       const live = this.R.list.filter(p => !p.ai && p.id !== this.R.host && this.alive(p.id)).map(p => p.id), k = live.indexOf(this.me.id);
-      if (this.online() && k >= 0 && now - this.hostSeen > HOST_GONE + k * 4000) {
+      if (this.online() && k >= 0 && now - this.hostSeen > HOST_GONE + k * 5000) {
         this.R = structuredClone(this.R); this.R.epoch++; this.R.host = this.me.id; this.lastSig = ''; this.lastTurn = this.R.S?.turns; this.turnLeft = this.R.opts.timer * 1000; this.changed();
       }
       return;
     }
     const off = this.R.list.filter(p => !p.ai && !this.alive(p.id)).map(p => p.id).filter(() => now - this.born > AWAY);
-    if (off.join() !== this.R.off.join()) { this.R.off = off; this.changed(); }
+    if (off.join() !== this.R.off.join()) {
+      // رجع والدور عليه؟ ننطيه وقت يكمل
+      const S = this.R.S; if (S && S.phase !== 'over' && this.due && actors(S).some(p => this.R.off.includes(S.players[p].id) && !off.includes(S.players[p].id))) this.due = Math.max(this.due, now + 40000); this.R.off = off; this.changed(); }
     const S = this.R.S; if (!S || S.phase === 'over' || now < (this.actAt || 0)) return;
     for (const p of actors(S)) {
-      const P = S.players[p], late = this.due && now > this.due + 800;
-      if (!(P.bot || off.includes(P.id) || late)) continue;
-      const C = structuredClone(S); let m = late && !P.bot ? S.phase === 'play' ? { t: 'end' } : S.phase === 'react' ? { t: 'pass' } : bot(C, p) : bot(C, p);
+      const P = S.players[p], late = this.due && now > this.due + GRACE, gone = off.includes(P.id) && now - (this.peers[P.id] || this.born) > AUTO;
+      if (!(P.bot || gone || late) || (!late && now < (this.busy || 0))) continue;
+      const C = structuredClone(S); let m = late && !P.bot && !gone ? S.phase === 'play' ? { t: 'end' } : S.phase === 'react' ? { t: 'pass' } : bot(C, p) : bot(C, p);
       if (act(C, p, m)) { act(C, p, S.phase === 'react' ? { t: 'pass' } : { t: 'end' }); }
       this.R.S = C; this.actAt = now + 1500; this.changed(); this.actAt = Math.max(this.actAt, now + (C.phase === 'react' ? 900 : 1500)); return;
     }

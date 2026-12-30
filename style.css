@@ -96,3 +96,5 @@ footer{flex:none;background:var(--sf);border-radius:18px 18px 0 0;padding:8px 0 
 .tv aside{display:flex;flex-direction:column;gap:calc(var(--u)*.8);min-width:0}.tv aside h3{font-size:calc(var(--u)*1.8);color:var(--kashi)}.tv .market{display:flex;justify-content:space-between}.tv .market .card{--w:calc(var(--u)*7)}.tv .market>div{text-align:center}.tve{background:#fff;border-radius:12px;padding:calc(var(--u)*.9)}.tve strong{font:400 calc(var(--u)*1.7)/1.2 var(--disp);color:var(--red)}.tv .lg li{padding:calc(var(--u)*.5) 0;line-height:1.45}.tv .lg li:first-child{font-weight:800}
 .tv~#stage .st>p{font-size:calc(min(1vw,1.78vh)*2.6)}
 @media (max-width:760px){.tvlobby,.tvmain{grid-template-columns:1fr}#app.tv{--u:9px}.tvplayers,.tvplayers.p2,.tvplayers.p4{grid-template-columns:1fr 1fr}}
+
+#net{position:fixed;inset:0 0 auto;z-index:90;background:#8c2f24;color:#fff;text-align:center;font-weight:600;font-size:14.5px;line-height:1.5;padding:calc(6px + env(safe-area-inset-top)) 12px 6px}#net[hidden]{display:none}

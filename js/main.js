@@ -1,5 +1,5 @@
 import * as E from './engine.js';
-import { Room, rid } from './net.js';
+import { Room, rid, showMs } from './net.js';
 import { cityArt, cup, ava } from './art.js';
 import { card, back, esc, CC } from './card.js';
 import { qrSvg } from './qr.js';
@@ -20,7 +20,7 @@ let room = null, solo = false, R = null, sheet = null, seenLog = null, stageQ = 
 let ac; const beep = (fs, d = .09, type = 'triangle', v = .12) => { if (!sound) return; try { ac ??= new AudioContext(); ac.resume(); fs.forEach((f, i) => { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * d; o.type = type; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d * 1.6); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + d * 1.7); }); } catch {} };
 const sfx = { card: () => beep([330, 440], .06), pay: () => beep([880, 1175], .07), trap: () => beep([220, 185, 147], .1, 'sawtooth', .07), turn: () => beep([523, 659, 784], .09), fire: () => beep([165, 220, 165, 110], .1, 'square', .06), win: () => beep([523, 659, 784, 1047, 784, 1047], .14) };
 
-function toast(t) { toastEl.textContent = t; toastEl.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(() => toastEl.className = '', 2600); }
+function toast(t) { toastEl.textContent = t; toastEl.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(() => toastEl.className = '', 4500); }
 
 // ===== مدينة على الطاولة =====
 const alf = n => n + (n >= 3 && n <= 10 ? ' آلاف' : ' ألف');
@@ -122,7 +122,7 @@ function openSheet(x) { sheet = x; renderSheet(); }
 function renderSheet() {
   const S = R?.S, s = mySeat(); let h = '';
   // قرارات إجبارية تطلع قبل أي شي
-  if (S && !tv && s >= 0 && S.phase !== 'over' && E.actors(S).includes(s) && S.phase !== 'play') h = forced(S, s);
+  if (S && !tv && s >= 0 && S.phase !== 'over' && E.actors(S).includes(s) && S.phase !== 'play' && !(S.phase === 'draft' && stageOn)) h = forced(S, s);
   else if (sheet) h = (sheets[sheet.t] || (() => ''))(S, s) || '';
   if (!h) sheet = sheet && S && !h ? null : sheet;
   sheetEl.hidden = !h; if (sheetEl._h !== h) { const old = sheetEl.querySelector('.bd')?.scrollTop, was = sheetEl._h; sheetEl.innerHTML = h; sheetEl._h = h; sheetEl.classList.toggle('again', !!was); const b = sheetEl.querySelector('.bd'); if (b && old && was) b.scrollTop = old; }
@@ -219,11 +219,11 @@ function pump() {
   if (stageOn || !stageQ.length) return; const l = stageQ.shift(); stageOn = true;
   const c = l.card != null && CARDS[l.card], fire = c && c.k && ACTIONS[c.k].tier === 'fire';
   (l.claim || fire ? sfx.fire : c?.t === 'trap' ? sfx.trap : sfx.card)();
-  stage.innerHTML = `<div class="st ${l.claim || l.broke || l.ev ? 'news1' : ''} ${fire ? 'fire' : ''} ${c?.t === 'trap' ? 'trap' : ''}">${c ? card(l.card, { w: tv ? Math.round(innerHeight * .3) : 150 }) : ''}<p>${esc(l.t)}</p></div>`;
-  setTimeout(() => { stage.innerHTML = ''; stageOn = false; pump(); }, l.ev || l.claim ? 2300 : c && c.t === 'prop' ? 1100 : 1600);
+  stage.innerHTML = `<div class="st ${l.claim || l.broke || l.ev ? 'news1' : ''} ${fire ? 'fire' : ''} ${c?.t === 'trap' ? 'trap' : ''}">${c ? card(l.card, { w: tv ? Math.round(innerHeight * .36) : Math.min(210, Math.round(innerWidth * .52)) }) : ''}<p>${esc(l.t)}</p></div>`;
+  setTimeout(() => { stage.innerHTML = ''; stageOn = false; pump(); if (!stageOn) renderSheet(); }, stageQ.length > 2 ? showMs(l) * .6 : showMs(l));
 }
 function clock() {
-  const S = R?.S, due = room?.due, tot = !S ? 1 : S.phase === 'play' ? (R.opts.timer || 90) * 1000 : S.phase === 'react' ? 25000 : 45000, f = due ? Math.max(0, Math.min(1, (due - Date.now()) / tot)) : 0;
+  const S = R?.S, due = room?.due, tot = !S ? 1 : S.phase === 'play' ? (R.opts.timer || 90) * 1000 : S.phase === 'react' ? 35000 : 45000, f = due ? Math.max(0, Math.min(1, (due - Date.now()) / tot)) : 0;
   document.querySelectorAll('.time i').forEach(e => { e.style.width = f * 100 + '%'; e.classList.toggle('low', f < .25); });
 }
 setInterval(clock, 300);
@@ -238,13 +238,18 @@ function enter(code, create, local, asTv) {
   solo = !!local; R = null; note = ''; seenLog = null; wasIn = false; joinTried = 0; up = true; sheet = null; stageQ = [];
   room = new Room(code, tv ? { id: tvId, name: 'شاشة', tv: true } : { ...me }, {
     state: x => gotState(x), error: toast,
-    status: ok => { if (!solo && ok !== up) { up = ok; if (!ok) toast('انقطع النت، نحاول نرجع'); } },
+    status: ok => { if (!solo && ok !== up) { up = ok; netBar(); if (ok) toast('رجع النت'); } },
     missing: ok => { note = ok ? 'ماكو غرفة بهذا الكود. تأكد منه، أو خلي صاحب الغرفة يفتح اللعبة.' : 'ما وصلنا للسيرفر. تأكد من النت.'; render(); },
   });
   if (!local) { if (!tv) store.set('last', { code, at: Date.now() }); const q = new URLSearchParams(location.search); q.delete('tv'); if (tv) q.set('tv', '1'); history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '') + '#' + code); }
   room.start(create, local).then(() => { if (local) for (let i = 0; i < 3; i++) room.do({ t: 'bot' }); }).catch(() => { note = 'المتصفح ما يدعم اللعبة. افتحها بمتصفح أحدث.'; render(); });
-  render();
+  netBar(); awake(); render();
 }
+const netBar = () => { document.querySelector('#net').hidden = up || !room || solo; };
+// ما نخلي الشاشة تنطفي وسط اللعب، لأن انطفاءها يقطع النت
+let lock = null;
+async function awake() { if (!room || document.hidden || lock || !navigator.wakeLock) return; try { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => lock = null); if (!room) lock.release(); } catch {} }
+document.addEventListener('visibilitychange', awake); document.addEventListener('pointerdown', awake);
 let turnKey = '';
 function gotState(x) {
   R = x; if (tv) { const S = R.S, k = S && S.phase; if (k === 'over' && turnKey !== 'over') { stageQ = []; sfx.win(); } turnKey = k || ''; showLogs(); render(); return; }
@@ -261,8 +266,8 @@ function gotState(x) {
   showLogs(); if (over) stageQ = []; render();
 }
 function quit(tell = true) {
-  const r = room; if (!r) return; if (tell && R && !tv) r.do({ t: 'leave' }); setTimeout(() => r.stop(), 900);
-  room = null; R = null; sheet = null; stageQ = []; { const q = new URLSearchParams(location.search); q.delete('tv'); history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '')); } tv = watching = false; turnKey = ''; render();
+  const r = room; if (!r) return; if (tell && R && !tv) r.do({ t: 'leave' }); setTimeout(() => r.bye(), 500); setTimeout(() => r.stop(), 1100);
+  room = null; R = null; sheet = null; stageQ = []; netBar(); lock?.release().catch(() => {}); { const q = new URLSearchParams(location.search); q.delete('tv'); history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '')); } tv = watching = false; turnKey = ''; render();
 }
 const G = m => { room.do({ t: 'game', m }); sheet = null; renderSheet(); };
 const H = {
@@ -286,7 +291,7 @@ const H = {
   dr: d => { const id = +d.id, n = R.S.draft.n; picks = picks.includes(id) ? picks.filter(x => x !== id) : [...picks, id].slice(-n); renderSheet(); }, drok: () => { G({ t: 'draft', cards: picks }); },
   seize: d => G({ t: 'seize', card: +d.id }), pickc: d => G({ t: 'pick', card: +d.id }), disc: d => G({ t: 'discard', card: +d.id }),
 };
-sheets.sure = () => wrap('<p>إذا طلعت، لاعب آلي يكمل بمكانك. تكدر ترجع بنفس الرابط.</p><div class="do"><button class="btn danger" data-a="quit">اطلع</button><button class="btn" data-a="close">كمّل اللعب</button></div>', { title: 'تطلع من اللعبة؟' });
+sheets.sure = () => wrap('<p>إذا طلعت، لاعب آلي يكمل بمكانك رأساً. تكدر ترجع بنفس الرابط.</p><div class="do"><button class="btn danger" data-a="quit">اطلع</button><button class="btn" data-a="close">كمّل اللعب</button></div>', { title: 'تطلع من اللعبة؟' });
 // إذا ماكو غير خصم واحد، لا نسأل
 function skip() {
   const S = R.S, need = ACTIONS[CARDS[sheet.id].k].need;
